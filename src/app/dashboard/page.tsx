@@ -31,7 +31,9 @@ export default async function DashboardPage() {
     .filter((r) => r.status === "paid")
     .reduce((sum, r) => sum + Number(r.amount_usd), 0);
   const thisMonth = new Date().toISOString().slice(0, 7);
-  const thisMonthCount = rows.filter((r) => r.period === thisMonth).length;
+  const thisMonthTotal = rows
+    .filter((r) => r.period === thisMonth)
+    .reduce((sum, r) => sum + Number(r.amount_usd), 0);
 
   const siteflowUrl = process.env.NEXT_PUBLIC_SITEFLOW_URL ?? "https://siteflow-omega.vercel.app";
   const referralLink = `${siteflowUrl}/?ref=${affiliate.slug}`;
@@ -55,7 +57,7 @@ export default async function DashboardPage() {
 
         <div className="mt-6 grid gap-5 sm:grid-cols-3">
           <StatCard label="Customers who bought" value={String(referralCount ?? 0)} />
-          <StatCard label="Commission this month" value={`$${(thisMonthCount * 7.5).toFixed(2)}`} />
+          <StatCard label="Commission this month" value={`$${thisMonthTotal.toFixed(2)}`} />
           <StatCard label="Pending payout" value={`$${pendingTotal.toFixed(2)}`} />
         </div>
 
@@ -70,14 +72,15 @@ export default async function DashboardPage() {
               <tr className="border-b border-line text-slate">
                 <th className="px-4 py-3 font-medium">Period</th>
                 <th className="px-4 py-3 font-medium">Customer</th>
-                <th className="px-4 py-3 font-medium">Amount</th>
+                <th className="px-4 py-3 font-medium">Customer paid</th>
+                <th className="px-4 py-3 font-medium">Your commission</th>
                 <th className="px-4 py-3 font-medium">Status</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="px-4 py-6 text-center text-slate">
+                  <td colSpan={5} className="px-4 py-6 text-center text-slate">
                     No commissions yet — they&apos;ll show up here once someone buys
                     through your link.
                   </td>
@@ -87,7 +90,17 @@ export default async function DashboardPage() {
                 <tr key={r.id} className="border-b border-line last:border-0">
                   <td className="px-4 py-3">{r.period}</td>
                   <td className="px-4 py-3">{maskEmail(r.customer_email)}</td>
-                  <td className="px-4 py-3">${Number(r.amount_usd).toFixed(2)}</td>
+                  <td className="px-4 py-3 text-slate">
+                    {r.sale_amount_usd != null ? `$${Number(r.sale_amount_usd).toFixed(2)}` : "—"}
+                  </td>
+                  <td className="px-4 py-3">
+                    ${Number(r.amount_usd).toFixed(2)}
+                    {r.commission_rate != null && (
+                      <span className="ml-1 text-xs text-slate">
+                        ({Math.round(Number(r.commission_rate) * 100)}%)
+                      </span>
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     <span
                       className={

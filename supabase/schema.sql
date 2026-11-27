@@ -197,8 +197,8 @@ create policy "admins read all referrals"
   using (public.is_admin());
 
 -- ============================================================
--- COMMISSION EVENTS — the ledger. One row = one affiliate earning $7.50 for
--- one customer in one calendar month. The unique constraint on
+-- COMMISSION EVENTS — the ledger. One row = one affiliate earning 30% of what
+-- one customer actually paid, for one calendar month. The unique constraint on
 -- (affiliate_id, customer_email, period) is what makes both the instant
 -- webhook AND the daily reconciliation cron safe to run repeatedly without
 -- ever double-paying the same month twice.
@@ -208,7 +208,10 @@ create table if not exists public.commission_events (
   affiliate_id uuid not null references public.affiliates(id) on delete cascade,
   customer_email text not null,
   period text not null,                      -- 'YYYY-MM'
-  amount_usd numeric(10, 2) not null default 7.50,
+  amount_usd numeric(10, 2) not null,        -- the commission (30% of sale_amount_usd)
+  sale_amount_usd numeric(10, 2),            -- what the customer paid that month (null on pre-30% rows)
+  commission_rate numeric(5, 4),             -- 0.3000 (null on pre-30% rows)
+  amount_source text check (amount_source is null or amount_source in ('payload', 'config', 'default')),
   source text not null check (source in ('webhook', 'reconciliation')),
   source_event_id text not null unique,
   status text not null default 'pending' check (status in ('pending', 'paid')),

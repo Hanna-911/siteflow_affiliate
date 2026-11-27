@@ -1,10 +1,11 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { NextResponse } from "next/server";
 import { resolveAffiliate } from "@/lib/resolve-affiliate";
+import { writeCommission } from "@/lib/commission-ledger";
 
 // Runs daily (see vercel.json). Pulls the list of currently-active,
 // referred chatbot-builder subscribers from SiteFlow and makes sure this
-// month's $7.50 commission exists for each one — whether that's the first
+// month's commission (30% of what that customer pays) exists for each one — whether that's the first
 // month (in case the instant webhook ping ever failed to arrive) or the
 // fifth month in a row (ongoing recurring commission, since Patreon's
 // webhook doesn't cleanly announce "renewed this month" on its own).
@@ -42,7 +43,13 @@ export async function GET(request: Request) {
     );
   }
   const body = await res.json();
-  const active: { customerEmail: string; slug: string; updatedAt: string }[] = body.active ?? [];
+  const active: {
+    customerEmail: string;
+    slug: string;
+    updatedAt: string;
+    paidAmountCents?: number | null;
+    amountSource?: string | null;
+  }[] = body.active ?? [];
 
   const supabase = createAdminClient();
   const period = new Date().toISOString().slice(0, 7);
@@ -59,28 +66,21 @@ export async function GET(request: Request) {
       continue;
     }
 
-    const { error, data } = await supabase
-      .from("commission_events")
-      .upsert(
-        {
-          affiliate_id: affiliate.id,
-          customer_email: customerEmail,
-          period,
-          amount_usd: 7.5,
-          source: "reconciliation",
-          source_event_id: `reconciliation:${affiliate.id}:${customerEmail}:${period}`,
-          status: "pending",
-        },
-        { onConflict: "source_event_id", ignoreDuplicates: true }
-      )
-      .select();
+    const result = await writeCommission(supabase, {
+      affiliateId: affiliate.id,
+      customerEmail,
+      period,
+      source: "reconciliation",
+      sourceEventId: `reconciliation:${affiliate.id}:${customerEmail}:${period}`,
+      paidAmountCents: entry.paidAmountCents,
+      amountSource: entry.amountSource,
+    });
 
-    // 23505 = this affiliate+customer+month already exists (e.g. created by
-    // the instant webhook) — exactly what we want, nothing to add.
-    if (error && (error as { code?: string }).code !== "23505") {
-      continue; // next daily run retries
-    }
-    if (data && data.length > 0) created++;
+    // An error means the next daily run retries. "Not created, no error" =
+    // this affiliate+customer+month already exists (e.g. created by the
+    // instant webhook) — exactly what we want, nothing to add.
+    if (result.error) continue;
+    if (result.created) created++;
     else alreadyExisted++;
   }
 
