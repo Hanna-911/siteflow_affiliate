@@ -12,8 +12,9 @@ small HTTP endpoints (see "How the two sites connect" below).
 - Once approved, an affiliate gets a default referral link
   (`https://<siteflow-domain>/?ref=<their-slug>`), which they can edit.
 - When someone buys SiteFlow's Chatbot builder plan after clicking that
-  link, this site detects it automatically and logs a **$7.50** commission
-  for that affiliate — the first month instantly (via a webhook SiteFlow
+  link, this site detects it automatically and logs a **30% commission on
+  what the customer actually pays** (35.99 -> $10.80, 39.99 -> $12.00) for
+  that affiliate — the first month instantly (via a webhook SiteFlow
   sends), and every month after that they stay subscribed (via a daily
   reconciliation job, see below).
 - Affiliates set a payout method — PayPal, bank details, or Payoneer — from
@@ -96,17 +97,31 @@ Log back in and you'll see the **Admin** link in the nav.
 2. Visit that link in an incognito window, then register a brand-new
    SiteFlow account. Check SiteFlow's `profiles` table — the new row
    should have `referred_by_slug` set to `maria-4k2p`.
-3. Use SiteFlow's existing `/api/patreon/test-simulate` route to simulate a
-   "Chatbot Builder" pledge for that same test email (see the comment at
-   the top of that file for the exact URL format).
+3. Use SiteFlow's `/api/patreon/test-simulate` route to simulate a
+   "Chatbot Builder" pledge for that same test email. It now also sends the
+   affiliate ping and reports the result in an `affiliatePing` field.
 4. Check this site's `commission_events` table (or the affiliate's own
-   `/dashboard`) — a `$7.50` pending row for the current month should show
-   up right away.
+   `/dashboard`) — a pending row for the current month should show up right
+   away with `commission_rate` 0.3000 and `amount_usd` = 30% of
+   `sale_amount_usd` (e.g. 35.99 -> 10.80).
 5. To test the recurring path, manually hit
    `GET /api/cron/reconcile-renewals` with the `Authorization: Bearer
    <CRON_SECRET>` header — it should find the same still-active test
    subscription and confirm the row already exists (or create it, if you
    skipped step 3).
+
+## How the commission is computed
+
+- SiteFlow sends `paidAmountCents` (what the customer pays per month, USD
+  cents, read from the Patreon member payload; falls back to the list price of
+  the tier) in the webhook, and in the daily export for renewals.
+- This site computes `amount_usd = 30% of paid`, rounded half-up to the cent
+  (`src/lib/commission.ts`), and stores `sale_amount_usd`, `commission_rate`
+  and `amount_source` (`payload` = from Patreon, `config` = tier list price,
+  `default` = SiteFlow did not know, $39.99 assumed) on every row.
+- Rows from before this change keep their old `amount_usd` and have empty
+  sale/rate columns. Nothing is recalculated retroactively.
+- Run `supabase/schema-commission-v2.sql` once (before deploying the code).
 
 ## Things worth knowing before this handles real money
 
