@@ -3,20 +3,15 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { resolveAffiliate } from "@/lib/resolve-affiliate";
 import { writeCommission } from "@/lib/commission-ledger";
+import { periodOf, firstFreePeriod } from "@/lib/period";
 
-// Receives an instant ping from SiteFlow's Patreon webhook the moment a
-// referred customer's pledge for the chatbot builder goes active. See
-// AFFILIATE_WEBHOOK_URL / AFFILIATE_WEBHOOK_SECRET in SiteFlow's
-// src/app/api/patreon/webhook/route.ts for the sender side.
+// Receives the ping from SiteFlow when a Discount-tier customer SUBMITS an
+// affiliate link (one submission = one 30-day paid window = one flat $7.00
+// commission). Sender: SiteFlow src/app/api/affiliate/submit/route.ts.
 //
 // Body: { slug, customerEmail, occurredAt, sourceEventId, paidAmountCents,
-// amountSource }. paidAmountCents = what the customer actually pays per month
-// (USD cents); the commission is 30% of it (see src/lib/commission.ts).
-//
-// This only handles the FIRST purchase in real time. Ongoing monthly
-// renewals for the same customer are caught by /api/cron/reconcile-renewals
-// polling SiteFlow daily, since Patreon's webhook doesn't reliably signal
-// "this month's charge succeeded" on its own.
+// amountSource }. paidAmountCents is only stored for audit (what the customer
+// paid); the commission is flat (see src/lib/commission.ts).
 
 function isAuthorized(request: Request) {
   const provided = request.headers.get("x-siteflow-webhook-secret");
@@ -44,27 +39,40 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
   }
   const customerEmail = String(rawEmail).trim().toLowerCase();
+  const eventId = String(sourceEventId).slice(0, 200);
 
   const supabase = createAdminClient();
 
+  // Retry of the same submission: already booked, nothing to do.
+  const { data: same } = await supabase
+    .from("commission_events")
+    .select("id")
+    .eq("source_event_id", eventId)
+    .maybeSingle();
+  if (same) return NextResponse.json({ ok: true, note: "Already recorded" });
+
   const affiliate = await resolveAffiliate(supabase, String(slug), customerEmail);
   if (!affiliate) {
-    // Unknown / unapproved affiliate, or self-purchase — nothing to credit.
-    // Still 200 so SiteFlow doesn't retry forever on something that will
-    // never resolve.
     return NextResponse.json({ ok: true, note: "No matching approved affiliate" });
   }
 
-  const when =
+  const parsed =
     typeof occurredAt === "string" || typeof occurredAt === "number" ? new Date(occurredAt) : new Date();
-  const period = (Number.isNaN(when.getTime()) ? new Date() : when).toISOString().slice(0, 7);
+  const when = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+
+  const { data: existing } = await supabase
+    .from("commission_events")
+    .select("period")
+    .eq("affiliate_id", affiliate.id)
+    .eq("customer_email", customerEmail);
+  const period = firstFreePeriod(periodOf(when), new Set((existing ?? []).map((r) => r.period as string)));
 
   const result = await writeCommission(supabase, {
     affiliateId: affiliate.id,
     customerEmail,
     period,
     source: "webhook",
-    sourceEventId: String(sourceEventId),
+    sourceEventId: eventId,
     paidAmountCents,
     amountSource,
   });
@@ -73,10 +81,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: result.error }, { status: 500 });
   }
   if (!result.created) {
-    // Same event already recorded, or this affiliate+customer+month already
-    // exists (e.g. a tier update later in the same month). Not a new sale.
-    return NextResponse.json({ ok: true, note: "Already recorded for this period" });
+    return NextResponse.json({ ok: true, note: "Already recorded" });
   }
-
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, commissionUsd: 7, period });
 }

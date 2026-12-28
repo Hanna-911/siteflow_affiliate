@@ -56,7 +56,7 @@ export default async function DashboardPage() {
         </div>
 
         <div className="mt-6 grid gap-5 sm:grid-cols-3">
-          <StatCard label="Customers who bought" value={String(referralCount ?? 0)} />
+          <StatCard label="Customers who submitted your link" value={String(referralCount ?? 0)} />
           <StatCard label="Commission this month" value={`$${thisMonthTotal.toFixed(2)}`} />
           <StatCard label="Pending payout" value={`$${pendingTotal.toFixed(2)}`} />
         </div>
@@ -81,8 +81,8 @@ export default async function DashboardPage() {
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-4 py-6 text-center text-slate">
-                    No commissions yet — they&apos;ll show up here once someone buys
-                    through your link.
+                    No commissions yet — they&apos;ll show up here once a customer submits your link
+                    after buying the Discount tier.
                   </td>
                 </tr>
               )}
@@ -95,11 +95,6 @@ export default async function DashboardPage() {
                   </td>
                   <td className="px-4 py-3">
                     ${Number(r.amount_usd).toFixed(2)}
-                    {r.commission_rate != null && (
-                      <span className="ml-1 text-xs text-slate">
-                        ({Math.round(Number(r.commission_rate) * 100)}%)
-                      </span>
-                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span
