@@ -11,12 +11,13 @@ small HTTP endpoints (see "How the two sites connect" below).
   and can't see anything until an admin approves them at `/admin`.
 - Once approved, an affiliate gets a default referral link
   (`https://<siteflow-domain>/?ref=<their-slug>`), which they can edit.
-- When someone buys SiteFlow's Chatbot builder plan after clicking that
-  link, this site detects it automatically and logs a **30% commission on
-  what the customer actually pays** (35.99 -> $10.80, 39.99 -> $12.00) for
-  that affiliate — the first month instantly (via a webhook SiteFlow
-  sends), and every month after that they stay subscribed (via a daily
-  reconciliation job, see below).
+- A customer buys the **Chatbot Builder Discount** tier ($35.99) on Patreon, then
+  pastes the affiliate's link on SiteFlow (`/dashboard/affiliate-link`). Each
+  accepted submission unlocks 30 days of paid features and books a **flat
+  $7.00 commission** for that affiliate, shown in their dashboard. Regular-price
+  ($39.99) buyers never submit a link and earn the affiliate nothing.
+- No cron / reconciliation any more: one submission = one 30-day window = one
+  $7.00 row. To earn again the customer must renew on Patreon and submit again.
 - Affiliates set a payout method — PayPal, bank details, or Payoneer — from
   `/dashboard/payment`. You pay them manually each month, then click
   "mark paid" in `/admin/affiliates` to clear their pending balance.
@@ -91,34 +92,30 @@ Log back in and you'll see the **Admin** link in the nav.
 
 ## 6. Test the whole loop end to end
 
-1. As admin, approve a test affiliate account (or use your own second test
-   account) and note its referral link, e.g.
-   `https://siteflow-omega.vercel.app/?ref=maria-4k2p`.
-2. Visit that link in an incognito window, then register a brand-new
-   SiteFlow account. Check SiteFlow's `profiles` table — the new row
-   should have `referred_by_slug` set to `maria-4k2p`.
-3. Use SiteFlow's `/api/patreon/test-simulate` route to simulate a
-   "Chatbot Builder" pledge for that same test email. It now also sends the
-   affiliate ping and reports the result in an `affiliatePing` field.
+1. As admin, approve a test affiliate account and note its slug, e.g.
+   `maria-4k2p` (link: `https://siteflow-omega.vercel.app/?ref=maria-4k2p`).
+2. Register a brand-new SiteFlow account (no link needed).
+3. Use SiteFlow's `/api/patreon/test-simulate` route with `tier=referral` for
+   that email, then open `/dashboard/affiliate-link` in SiteFlow and paste
+   the affiliate's link.
 4. Check this site's `commission_events` table (or the affiliate's own
-   `/dashboard`) — a pending row for the current month should show up right
-   away with `commission_rate` 0.3000 and `amount_usd` = 30% of
-   `sale_amount_usd` (e.g. 35.99 -> 10.80).
-5. To test the recurring path, manually hit
-   `GET /api/cron/reconcile-renewals` with the `Authorization: Bearer
-   <CRON_SECRET>` header — it should find the same still-active test
-   subscription and confirm the row already exists (or create it, if you
-   skipped step 3).
+   `/dashboard`): one pending row, `amount_usd` = 7.00, `sale_amount_usd` =
+   the customer's price (35.99).
+5. Submitting again inside the same 30 days must be refused by SiteFlow; no
+   second row appears.
 
 ## How the commission is computed
 
-- SiteFlow sends `paidAmountCents` (what the customer pays per month, USD
-  cents, read from the Patreon member payload; falls back to the list price of
-  the tier) in the webhook, and in the daily export for renewals.
-- This site computes `amount_usd = 30% of paid`, rounded half-up to the cent
-  (`src/lib/commission.ts`), and stores `sale_amount_usd`, `commission_rate`
-  and `amount_source` (`payload` = from Patreon, `config` = tier list price,
-  `default` = SiteFlow did not know, $39.99 assumed) on every row.
+- SiteFlow sends `paidAmountCents` (what the customer pays, for audit) when
+  a link is submitted.
+- `amount_usd` is always flat **$7.00** (`src/lib/commission.ts`);
+  `sale_amount_usd` and `amount_source` are stored for audit, `commission_rate`
+  is empty.
+- If two submissions fall in the same calendar month (30-day windows), the
+  later one is booked in the next free month so it is not lost.
+- Before deploying: `/api/webhooks/siteflow-validate` is new (SiteFlow calls
+  it to check a typed link). Same `SITEFLOW_WEBHOOK_SECRET`. `SITEFLOW_EXPORT_*`
+  and `CRON_SECRET` are no longer used.
 - Rows from before this change keep their old `amount_usd` and have empty
   sale/rate columns. Nothing is recalculated retroactively.
 - Run `supabase/schema-commission-v2.sql` once (before deploying the code).
@@ -135,13 +132,7 @@ Log back in and you'll see the **Admin** link in the nav.
   by the `unique(customer_email)` constraint on `referrals`). If two
   affiliates both promote the same lead, only the first link clicked (that
   led to a completed signup) gets credit.
-- **Recurring detection is approximate by design.** Patreon's webhook
-  tells you about pledge *changes* (created/updated/canceled), not "this
-  month's charge succeeded" the way Stripe's `invoice.paid` would. The
-  daily reconciliation job (`/api/cron/reconcile-renewals`) works around
-  this by checking "is this customer still active today?" once a day and
-  crediting the current month if so — which is accurate in practice, but
-  isn't tied to the exact instant Patreon actually charges the card.
+- **Recurring = one submission per 30 days.** There is no automatic monthly credit; the customer must renew on Patreon and submit the link again.
 - **Editing a link is safe**: old slugs are remembered (`affiliate_old_slugs`), so customers who signed up via an old link still earn the affiliate their monthly commission.
 - **Self-referral is blocked**: an affiliate buying through their own link earns nothing.
 - **Refunds/chargebacks are not clawed back automatically** — check Patreon before paying out.
