@@ -14,7 +14,8 @@ export type ResolvedAffiliate = { id: string; email: string; status: string };
 export async function resolveAffiliate(
   supabase: SupabaseClient,
   slug: string,
-  customerEmail: string
+  customerEmail: string,
+  opts: { record?: boolean } = {}
 ): Promise<ResolvedAffiliate | null> {
   const email = customerEmail.trim().toLowerCase();
   let affiliateId: string | null = null;
@@ -56,7 +57,7 @@ export async function resolveAffiliate(
   // No paying yourself a commission for buying through your own link.
   if (affiliate.email.trim().toLowerCase() === email) return null;
 
-  if (!existing) {
+  if (!existing && opts.record !== false) {
     await supabase
       .from("referrals")
       .upsert(

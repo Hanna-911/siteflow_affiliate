@@ -2,9 +2,9 @@
 // in commission.test.ts. Imported with ".ts"-free paths elsewhere; this file
 // has no imports so `node --experimental-strip-types --test` runs it as is.
 
-// LOCKED: 30% of what the customer actually pays, every month.
-export const COMMISSION_RATE = 0.3;
-const RATE_PERCENT = 30; // integer math below, no float rounding surprises
+// LOCKED: flat $7.00 per submitted affiliate link (one per 30-day window),
+// whatever the customer paid.
+export const FLAT_COMMISSION_CENTS = 700;
 
 // Used only when SiteFlow could not tell us what the customer pays
 // (old subscription rows from before the referral tier existed).
@@ -30,20 +30,20 @@ export function parseAmountSource(v: unknown): AmountSource {
   return v === "payload" || v === "config" ? v : "default";
 }
 
-// 30% of the sale, rounded half-up to the cent, in cents.
-export function commissionCents(saleCents: number): number {
-  return Math.floor((saleCents * RATE_PERCENT + 50) / 100);
+// Flat commission in cents (the sale amount does not change it).
+export function commissionCents(_saleCents?: number): number {
+  return FLAT_COMMISSION_CENTS;
 }
 
-// What the ledger row stores.
+// What the ledger row stores. commission_rate is null: the commission is flat.
 export function buildCommission(saleCentsInput: unknown, sourceInput: unknown) {
   const parsed = parseSaleCents(saleCentsInput);
   const saleCents = parsed ?? DEFAULT_SALE_CENTS;
   const amountSource: AmountSource = parsed === null ? "default" : parseAmountSource(sourceInput);
   return {
     sale_amount_usd: saleCents / 100,
-    commission_rate: COMMISSION_RATE,
-    amount_usd: commissionCents(saleCents) / 100,
+    commission_rate: null as number | null,
+    amount_usd: FLAT_COMMISSION_CENTS / 100,
     amount_source: amountSource,
   };
 }
